@@ -320,6 +320,22 @@ The canvas looks and works the same for both. What differs is how the model find
 
 Three character LoRAs in one picture, with one woman hugging another from behind. Each box has its own LoRA, and the colored shapes are the body masks that Stagehand created while the picture was being made. The middle box owns both overlaps, because she stands in front.
 
+#### One LoRA in a crowd
+
+Here are 3 more examples using just 1 LoRA, but in a crowd. All the same seed (and in MOSS).
+
+![A concert crowd with the LoRA limited to the body mask of one woman](images/moss_crowd_1_segmented.webp)
+
+**Example 1:** Using the SAM 3.1 segmenter, scanned at step 2 and 4 of 8 steps total. Clearly separated, and I see no bleeding, even to the other people in the original box. Maybe a bias towards gender because of the LoRA in the first 2 steps.
+
+![The same crowd with the LoRA limited to the box](images/moss_crowd_2_box.webp)
+
+**Example 2:** Using only the box to separate the LoRA. Pretty much the same composition, but everyone inside the box is clearly affected by the LoRA. Outside the box it's still an unaffected and diverse crowd.
+
+![The same crowd with the LoRA on the whole image](images/moss_crowd_3_whole_image.webp)
+
+**Example 3:** Only used the box to position her within the image, but the LoRA is applied to the whole image. Clearly everyone is affected. The canvas can of course be used this way when not using any character LoRAs. The composition is clearly affected by the LoRA too, and the good old extra MOSS hand is also present.
+
 The workflow is in [`example_workflows/Moss Canvas Example.json`](example_workflows/Moss%20Canvas%20Example.json). Drag it into ComfyUI and pick your own model files and LoRAs, also in the boxes. Then change the trigger words in the prompts to match your LoRAs.
 
 ### Why Krea 2 may give worse results
