@@ -1,4 +1,4 @@
-"""Lists the LoRAs for the picker, with the model each one was made for."""
+"""Lists the LoRAs for the picker, with the model each one was made for, and a workflow's last renders for the canvas."""
 import asyncio
 import json
 import logging
@@ -10,6 +10,8 @@ from aiohttp import web
 
 import folder_paths
 from server import PromptServer
+
+from . import results
 
 _KINDS = {
     "moss": re.compile(r"(^|\.|_)layers[._]\d+[._]proj[._](q|k|v|qkv|o|ffn_up_gate|ffn_down)[._]"),
@@ -47,3 +49,8 @@ def _list():
 @PromptServer.instance.routes.get("/moss_canvas/loras")
 async def loras(request):
     return web.json_response(await asyncio.get_running_loop().run_in_executor(None, _list))
+
+
+@PromptServer.instance.routes.get("/moss_canvas/results")
+async def last_results(request):
+    return web.json_response(results.of(request.query.get("workflow")))

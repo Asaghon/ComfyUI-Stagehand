@@ -58,10 +58,9 @@ CAPTIONS = 3
 
 def _show_outlines(node):
     """Sends the outlines that were found to the canvas."""
-    def send(outlines):
-        from server import PromptServer
-        PromptServer.instance.send_sync("moss_canvas_outlines", {"node": node, "outlines": outlines})
-    return send
+    from . import results
+    results.remember(node, {})  # nothing found yet in this render
+    return lambda outlines: results.send(node, outlines)
 
 
 class MossCanvas:

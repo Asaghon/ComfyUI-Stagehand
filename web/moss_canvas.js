@@ -118,7 +118,7 @@ class MossCanvas {
 
     const btn = (label, title, onclick) => el("button", { type: "button", title, onclick }, label);
     this.shape = el("select", { title: "Picture shape", onchange: () => this.applySize() },
-      el("option", { value: "" }, "Shape"), ...SHAPES.map(([n, v]) => el("option", { value: v }, n)));
+      ...SHAPES.map(([n, v]) => el("option", { value: v }, n)));
     this.mega = el("select", { title: "Picture size", onchange: () => this.applySize() }, ...SIZES.map(([n, v]) => el("option", { value: v }, n)));
     this.sizeText = el("span", { className: "mc-dim" });
     this.undoBtn = btn("Undo", "Undo (Ctrl+Z)", () => this.undo());
@@ -200,16 +200,30 @@ class MossCanvas {
     const read = (name, i) => (this.isLinked(name) && this.linkedSize ? this.linkedSize[i] : Number(this.widget(name)?.value) || 1024);
     return [read("width", 0), read("height", 1)];
   }
+  /** Let the two lists show the real shape and size, which also come from the workflow or the fields above. */
+  showSize() {
+    const [w, h] = this.size;
+    const show = (list, known, value, label) => {
+      // sides are rounded to whole tokens, so the numbers are never exact
+      const off = ([, v]) => Math.abs(Math.log(value / v));
+      const near = known.reduce((a, b) => (off(b) < off(a) ? b : a));
+      list.querySelector(".own")?.remove();
+      if (off(near) < 0.03) { list.value = near[1]; return; }
+      list.prepend(el("option", { value, className: "own" }, label));
+      list.value = value;
+    };
+    const mp = (w * h) / (1024 * 1024), short = (v) => +v.toFixed(2);
+    show(this.shape, SHAPES, w / h, w >= h ? `${short(w / h)}:1` : `1:${short(h / w)}`);
+    show(this.mega, SIZES, mp, `${short(mp)} MP`);
+  }
   applySize() {
-    const [w0, h0] = this.size;
-    const ratio = Number(this.shape.value) || w0 / h0;
+    const ratio = Number(this.shape.value);
     const area = Number(this.mega.value) * 1024 * 1024;
     const round = (v) => clamp(Math.round(v / SNAP) * SNAP, 256, 4096);
     for (const [name, v] of [["width", round(Math.sqrt(area * ratio))], ["height", round(Math.sqrt(area / ratio))]]) {
       const w = this.widget(name);
       if (w) { w.value = v; w.callback?.(v); }
     }
-    this.shape.value = "";
     // keep the boxes on the token grid of the new size
     const [w, h] = this.size;
     for (const b of this.data.boxes) {
@@ -222,6 +236,30 @@ class MossCanvas {
     this.refresh();
     this.grow();
     this.touched();
+  }
+
+  // the last result
+
+  get workflow() { return (this.node.graph?.rootGraph ?? this.node.graph)?.id; }
+  /** Whether the image of this node was made with this canvas. */
+  gets(id) {
+    const source = this.node.graph?.getNodeById?.(Number(inner(id))) ?? this.node.graph?.getNodeById?.(inner(id));
+    return !!source && feeds(this.node, source);
+  }
+  /** Show the image and the outlines of a render that just finished, or else of the last one of this workflow. */
+  async recall(done) {
+    if (!this.workflow) return;
+    let renders;
+    try { renders = await (await api.fetchApi("/moss_canvas/results?" + new URLSearchParams({ workflow: this.workflow }))).json(); } catch { return; }
+    const imageOf = (r) => Object.entries(r.images).findLast(([id]) => this.gets(id))?.[1];
+    const at = renders.findIndex((r) => (done ? r.prompt === done.prompt : imageOf(r)));
+    if (at < 0 || !canvases.has(this)) return;
+    const { filename, subfolder = "", type = "output" } = done?.image ?? imageOf(renders[at]);
+    this.backdrop = api.apiURL("/view?" + new URLSearchParams({ filename, subfolder, type }));
+    // a render that reused everything up to the image has no outlines of its own, they come from the one before
+    const own = (r) => Object.entries(r.outlines).find(([id]) => inner(id) === String(this.node.id))?.[1];
+    this.outlines = renders.slice(at).map(own).find(Boolean) ?? {};
+    this.draw();
   }
 
   color(i) { return this.data.boxes[i].color ?? COLORS[i % COLORS.length]; }
@@ -432,6 +470,7 @@ class MossCanvas {
     this.fit();
     const linked = this.isLinked("width") || this.isLinked("height");
     this.sizeText.textContent = `${W} × ${H}${linked ? " (linked)" : ""}`;
+    this.showSize();
     this.shape.disabled = this.mega.disabled = linked;
     this.backBtn.disabled = !this.backdrop;
     this.backBtn.classList.toggle("on", !!this.backdrop && this.showBack);
@@ -577,6 +616,9 @@ class MossCanvas {
 // ---- wiring ----
 
 /** Does this node's output depend on the canvas? Then its pictures belong behind the boxes. */
+/** The node's own number; nodes in a subgraph are "outer:inner". */
+const inner = (id) => String(id).split(":").pop();
+
 function feeds(from, target, seen = new Set()) {
   if (!from || seen.has(from)) return false;
   seen.add(from);
@@ -673,23 +715,19 @@ app.registerExtension({
 
   setup() {
     api.addEventListener("moss_canvas_outlines", ({ detail }) => {
-      const id = String(detail.node).split(":").pop(); // nodes in a subgraph are "outer:inner"
       for (const ui of canvases) {
-        if (String(ui.node.id) !== id) continue;
+        // other workflows can have a node with the same number
+        if (inner(detail.node) !== String(ui.node.id) || (detail.workflow && detail.workflow !== ui.workflow)) continue;
         ui.outlines = detail.outlines;
         ui.draw();
       }
     });
     api.addEventListener("executed", ({ detail }) => {
       const image = detail?.output?.images?.at(-1);
-      if (!image?.filename) return;
-      for (const ui of canvases) {
-        const source = ui.node.graph?.getNodeById?.(Number(detail.node)) ?? ui.node.graph?.getNodeById?.(detail.node);
-        if (!source || !feeds(ui.node, source)) continue;
-        const query = new URLSearchParams({ filename: image.filename, subfolder: image.subfolder ?? "", type: image.type ?? "output" });
-        ui.backdrop = api.apiURL("/view?" + query);
-        ui.draw();
-      }
+      if (image?.filename) for (const ui of canvases) if (ui.gets(detail.node)) ui.recall({ prompt: detail.prompt_id, image });
     });
   },
+
+  // a workflow was opened, or opened again
+  afterConfigureGraph() { for (const ui of canvases) ui.recall(); },
 });
