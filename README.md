@@ -255,11 +255,11 @@ With `follow_bodies` on, Stagehand makes its own masks while the picture is bein
 4. **Create the masks.** Every matched person gets a mask in the shape of their body, made slightly wider for hair and loose clothes, but never over another person.
 5. **Finish with the masks.** For the remaining steps, the body masks replace the boxes. Each person's LoRAs and description work inside their own mask.
 
-All of this happens inside one render. The picture doesn't start over, and you don't need extra nodes.
-
+All of this happens inside one render. The picture only starts over if you turn on `draft`, and you don't need extra nodes.
 
 - `scan_step` sets when it first segments. It segments again, and updates the masks, at two and four times that step, but not later than 60% of the way through.
 - Someone who isn't detected keeps their box as mask.
+- `draft` makes the body masks count from the very first step. Stagehand renders up to the first scan, segments the people, and then starts the picture over with those masks. Use it when a detail such as glasses lands on the wrong person, which can happen when someone's head is inside another person's box. It costs `scan_step` extra steps, and the picture will differ from the one without a draft.
 - Objects and text always use their box.
 - The outlines of the masks are drawn over the last image in the color of each box.
 - `segmenter` chooses the model that finds the people:
@@ -274,7 +274,7 @@ All of this happens inside one render. The picture doesn't start over, and you d
 
 The times are from an RTX 4070 with 12 GB.
 
-SAM 3.1 makes cleaner masks, but that doesn't always change the picture. In our MOSS-Image tests, the results with both models looked nearly the same. With Krea 2, the picture is often still too rough at step 2 for good masks. With 8 steps, set `scan_step` to 3 or 4. Better masks don't stop Krea 2 from drawing an extra person.
+SAM 3.1 makes cleaner masks, but that doesn't always change the picture. In our MOSS-Image tests, the results with both models looked nearly the same. With Krea 2, the picture can still be too rough at step 2 for good masks. With 8 steps, try `scan_step` 3 or 4 if the outlines look wrong. Better masks don't stop Krea 2 from drawing an extra person.
 
 ## Settings
 
@@ -289,6 +289,7 @@ SAM 3.1 makes cleaner masks, but that doesn't always change the picture. In our 
 | `softness` | Blends LoRAs over this many pixels at the box edges. 0 follows the boxes exactly |
 | `batch_size` | Pictures per prompt |
 | `follow_bodies` | Segment the people during the render and use body masks instead of the boxes |
+| `draft` | Render up to the first scan as a draft, then start over with the body masks from step 1. Off by default |
 | `segmenter` | The model that segments the people: YOLO or SAM 3.1 |
 | `scan_step` | The step after which it first segments the people and creates the masks. Later gives more exact masks, but leaves fewer steps to use them |
 | `prompt_style` (Krea 2 only) | `words` for the normal Krea 2. `bbox tags` only for the community model Krea 2 BBOX or its LoRA |

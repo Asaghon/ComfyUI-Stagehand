@@ -647,8 +647,10 @@ app.registerExtension({
         if (ui.family === "krea2") {
           if (values.length === 12) values = values.toSpliced(5, 0, 2); // plan_steps
           if (values.length === 13) values = values.toSpliced(11, 0, "YOLO"); // segmenter
-        } else if (values.length === 10) {
-          values = values.toSpliced(9, 0, "YOLO");
+          if (values.length === 14) values = values.toSpliced(11, 0, false); // draft
+        } else {
+          if (values.length === 10) values = values.toSpliced(9, 0, "YOLO");
+          if (values.length === 11) values = values.toSpliced(9, 0, false);
         }
         info = { ...info, widgets_values: values };
       }

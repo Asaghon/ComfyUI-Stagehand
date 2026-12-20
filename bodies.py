@@ -8,6 +8,7 @@ SAM 3.1 keeps people who touch apart better, and runs on the graphics card throu
 """
 import os
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 
@@ -128,8 +129,35 @@ def preview(latent, latent_format):
     factors = torch.tensor(latent_format.latent_rgb_factors)
     image = torch.einsum("bchw,cr->brhw", latent, factors) + torch.tensor(latent_format.latent_rgb_factors_bias)[None, :, None, None]
     scale = max(1, round(1024 / max(image.shape[-2:])))
-    image = F.interpolate((image + 1) / 2, scale_factor=scale, mode="bicubic").clamp(0, 1)
+    image = F.interpolate(balance((image + 1) / 2), scale_factor=scale, mode="bicubic").clamp(0, 1)
     return (image * 255).byte().movedim(1, -1)
+
+
+def balance(images):
+    """Fit what is darker than black or lighter than white into the picture.
+
+    Early guesses, above all those of Krea 2, go far beyond it. Cut off, dark clothes turn into one black patch
+    in which nobody can tell where one person ends and the next begins.
+    """
+    flat = images.flatten(1)
+    low = torch.quantile(flat, 0.01, dim=1).clamp(max=0)[:, None, None, None]
+    high = torch.quantile(flat, 0.99, dim=1).clamp(min=1)[:, None, None, None]
+    return (images - low) / (high - low)
+
+
+def clean(mask):
+    """Drop specks and fill pinholes. An arm cut off by someone in front is a piece of its own, so bigger ones stay."""
+    from scipy import ndimage
+    pieces, count = ndimage.label(mask.numpy() > 0.5)
+    if count == 0:
+        return mask
+    sizes = np.bincount(pieces.ravel())
+    sizes[0] = 0
+    body = (sizes >= sizes.max() * 0.02)[pieces]
+    gaps, _ = ndimage.label(~body)
+    small = np.bincount(gaps.ravel()) < body.sum() * 0.005
+    small[0] = False
+    return torch.from_numpy(body | small[gaps]).float()
 
 
 def match(found, boxes):
@@ -162,9 +190,9 @@ def scan(latent, latent_format, layout, grid, detect):
         found = detect(image)
         covers, lines = {}, {}
         for person, place in match([p.rect for p in found], [layout.boxes[i].rect for i in wanted]):
-            person, box = found[person], wanted[place]
-            covers[box] = F.adaptive_avg_pool2d(person.mask[None, None], grid)[0, 0]
-            points = trace(person.mask)
+            mask, box = clean(found[person].mask), wanted[place]
+            covers[box] = F.adaptive_avg_pool2d(mask[None, None], grid)[0, 0]
+            points = trace(mask)
             lines[box] = points[::max(1, len(points) // 120)]
         results.append((grow(covers), lines))
     return results

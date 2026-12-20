@@ -55,19 +55,32 @@ class Patch:
 
 
 class Regions:
-    def __init__(self, layout, width, height, sources, separation, softness, scan_step=0, on_scan=None, family=Moss, placement=0.0, plan_steps=0, detect=bodies.yolo):
+    def __init__(self, layout, width, height, sources, separation, softness, scan_step=0, on_scan=None, family=Moss, placement=0.0, plan_steps=0, detect=bodies.yolo, draft=False):
         self.layout, self.width, self.height = layout, width, height
         self.sources, self.separation, self.softness = sources, separation, softness
         self.scan_step, self.on_scan = scan_step, on_scan  # 0: follow the boxes all the way
         self.detect = detect  # finds the people in a preview
+        self.draft = draft  # render up to the first scan, then begin again with what it found
         self.family, self.placement = family, placement  # placement: share of the steps that hold captions in their boxes
         self.plan_steps = plan_steps  # so many steps read all captions; LoRAs stay in their boxes
         self.restart()
 
     # following bodies
 
-    def restart(self):
-        self.outlines, self.scanned, self._plans = None, set(), {}
+    def restart(self, outlines=None):
+        self.outlines, self.scanned, self._plans = outlines, set(), {}
+
+    def sample(self, executor, guider, sigmas, *args, **kwargs):
+        """Wraps the whole sampling. With a draft, the bodies are known before the first step that counts."""
+        self.restart()
+        # only from pure noise: later parts of a split render and image to image have their layout already
+        fresh = float(sigmas[0]) >= 0.99 * float(guider.inner_model.model_sampling.sigma_max)
+        if self.draft and fresh and 0 < self.scan_step < len(sigmas) - 1:
+            # steps are counted on the full schedule, which the model gets separately
+            executor(guider, sigmas[:self.scan_step + 1], *args, **kwargs)
+            logging.info("[%s canvas] draft done, starting the picture", self.family.title)
+            self.restart(self.outlines)
+        return executor(guider, sigmas, *args, **kwargs)
 
     @staticmethod
     def _step(sigma, schedule):
@@ -407,13 +420,20 @@ def patch(model, regions):
     """Returns a clone of the model that runs the regions."""
     kind = comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL
     model = model.clone()
+    sampling = comfy.patcher_extension.WrappersMP.SAMPLER_SAMPLE
     model.remove_wrappers_with_key(kind, KEY)
+    model.remove_wrappers_with_key(sampling, KEY)
 
     def wrapper(executor, *args, **kwargs):
         return regions.run(executor, *args, **kwargs)
 
     model.add_wrapper_with_key(kind, KEY, wrapper)
     if regions.scan_step > 0:
+        def sample(executor, *args, **kwargs):
+            return regions.sample(executor, *args, **kwargs)
+
+        model.add_wrapper_with_key(sampling, KEY, sample)
+
         def after_step(args):
             regions.after_step(args)
             return args["denoised"]
