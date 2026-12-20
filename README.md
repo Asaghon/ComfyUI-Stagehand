@@ -40,10 +40,45 @@ All of them are in the node menu under **Stagehand**.
 
 ## Installation
 
-1. Put the `ComfyUI-Stagehand` folder in `ComfyUI/custom_nodes`.
-2. Restart ComfyUI and refresh the browser page.
+### 1. Install the nodes
 
-You also need a model, with its text encoder and VAE:
+**Without Git:**
+
+1. Click the green **Code** button at the top of this page and choose **Download ZIP**.
+2. Unzip it and put the folder in `ComfyUI/custom_nodes`. The files, such as `nodes.py`, must be directly inside that folder, not in a second folder within it.
+
+**With Git:** open a terminal in `ComfyUI/custom_nodes` and run:
+
+```
+git clone https://github.com/Asaghon/ComfyUI-Stagehand
+```
+
+### 2. Add automatic segmentation (recommended)
+
+This lets Stagehand segment the people and create the body masks. Without it, the nodes still work, but the boxes themselves are the masks.
+
+1. Download [`person_yolov8m-seg.pt`](https://huggingface.co/Bingsu/adetailer/blob/main/person_yolov8m-seg.pt) and put it in `ComfyUI/models/ultralytics/segm`. Create the folders if they don't exist.
+2. Install the `ultralytics` package. You may already have it, for example if you use the Impact Subpack.
+
+   For the portable version of ComfyUI on Windows, open a terminal in the folder that contains `python_embeded` and run:
+
+   ```
+   python_embeded\python.exe -m pip install ultralytics
+   ```
+
+   For other installations, activate ComfyUI's Python environment and run:
+
+   ```
+   pip install ultralytics
+   ```
+
+### 3. Restart
+
+Restart ComfyUI and refresh the browser page. The nodes are in the node menu under **Stagehand**.
+
+### 4. Get a model
+
+You need one of these models, with its text encoder and VAE:
 
 | | MOSS-Image | Krea 2 |
 | --- | --- | --- |
@@ -51,7 +86,9 @@ You also need a model, with its text encoder and VAE:
 | Text encoder | Qwen3.5 9B | Qwen3-VL 4B |
 | `type` in CLIPLoader | `moss_image` | `krea2` |
 
-**Optional, for automatic segmentation:** install the `ultralytics` Python package and put a person model such as `person_yolov8m-seg.pt` in `models/ultralytics/segm`. This is the YOLO model that detects and segments the people. Without it, Stagehand uses the boxes themselves as masks.
+### Updating
+
+With Git, open a terminal in the `ComfyUI-Stagehand` folder and run `git pull`. Without Git, download the ZIP again and replace the folder. Then restart ComfyUI.
 
 ## Quick start
 
