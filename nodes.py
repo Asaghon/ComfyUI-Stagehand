@@ -16,7 +16,11 @@ from .regions import KEY, Regions, Source, patch
 def _byte_lengths(clip, tokens):
     """How many bytes of text every token stands for."""
     wrapper = clip.tokenizer
-    inner = getattr(wrapper, wrapper.clip).tokenizer
+    inner = getattr(getattr(wrapper, getattr(wrapper, "clip", ""), None), "tokenizer", None)
+    first = next(iter(tokens.values()))[0][0][0]
+    if inner is None or inner.convert_ids_to_tokens(first) != "<|im_start|>":
+        raise ValueError("This text encoder does not fit the model. Moss Canvas needs Qwen3.5 9B, loaded as type moss_image; "
+                         "Krea 2 Canvas needs Qwen3-VL 4B, loaded as type krea2.")
     special = set(inner.all_special_tokens) | set(inner.get_added_vocab())
     lengths = []
     for entry in next(iter(tokens.values()))[0]:
@@ -44,7 +48,9 @@ def _encode(clip, prompt, spans=None, scene=None):
 
 def _before_prompt(clip):
     """The fixed text the encoder puts in front of the prompt."""
-    return clip.tokenizer.llama_template.split("{}")[0]
+    # OpenMOSS's own MOSS-Image nodes, and loaders built on them, have the same opening but do not tell
+    template = getattr(clip.tokenizer, "llama_template", "<|im_start|>user\n{}")
+    return template.split("{}")[0]
 
 
 CAPTIONS = 3
