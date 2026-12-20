@@ -123,7 +123,9 @@ class MossCanvas {
     this.sizeText = el("span", { className: "mc-dim" });
     this.undoBtn = btn("Undo", "Undo (Ctrl+Z)", () => this.undo());
     this.redoBtn = btn("Redo", "Redo (Ctrl+Y)", () => this.redo());
-    this.backBtn = btn("Last image", "Show the last result behind the boxes", () => { this.showBack = !this.showBack; this.draw(); });
+    this.backBtn = btn("", "Show or hide the picture behind the boxes", () => { this.showBack = !this.showBack; this.draw(); });
+    this.file = el("input", { type: "file", accept: "image/*", onchange: () => { this.loadGuide(this.file.files[0]); this.file.value = ""; } });
+    this.loadBtn = btn("Load image", "Put a picture behind the boxes to draw on. It is not used for the render, and the result replaces it. You can also drop a picture on the canvas.", () => this.file.click());
     this.stage = el("div", { className: "mc-stage" });
     this.room = el("div", { className: "mc-room" }, this.stage);
     this.tabs = el("div", { className: "mc-tabs" });
@@ -132,11 +134,20 @@ class MossCanvas {
     // otherwise Ctrl+Z would also undo in the graph and Delete would remove the node.
     this.keys = el("textarea", { className: "mc-keys", readOnly: true, "aria-label": "Canvas" });
     this.root = el("div", { className: "mc" }, this.keys,
-      el("div", { className: "mc-bar" }, this.shape, this.mega, this.sizeText, el("span", { className: "gap" }), this.backBtn, this.undoBtn, this.redoBtn),
+      el("div", { className: "mc-bar" }, this.shape, this.mega, this.sizeText, el("span", { className: "gap" }), this.loadBtn, this.backBtn, this.undoBtn, this.redoBtn),
       this.room, this.tabs, this.panel);
 
     this.stage.addEventListener("pointerdown", (e) => this.pointerDown(e));
     this.stage.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); });
+    // a dropped picture would otherwise open as a workflow
+    this.stage.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); e.stopPropagation(); } });
+    this.stage.addEventListener("drop", (e) => {
+      const file = [...e.dataTransfer.files].find((f) => f.type.startsWith("image/"));
+      if (!file) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.loadGuide(file);
+    });
     this.root.addEventListener("keydown", (e) => this.keyDown(e));
     // scrolling the panel must not zoom the graph
     this.panel.addEventListener("wheel", (e) => { if (this.panel.scrollHeight > this.panel.clientHeight) e.stopPropagation(); }, { passive: true });
@@ -216,8 +227,7 @@ class MossCanvas {
     show(this.shape, SHAPES, w / h, w >= h ? `${short(w / h)}:1` : `1:${short(h / w)}`);
     show(this.mega, SIZES, mp, `${short(mp)} MP`);
   }
-  applySize() {
-    const ratio = Number(this.shape.value);
+  applySize(ratio = Number(this.shape.value)) {
     const area = Number(this.mega.value) * 1024 * 1024;
     const round = (v) => clamp(Math.round(v / SNAP) * SNAP, 256, 4096);
     for (const [name, v] of [["width", round(Math.sqrt(area * ratio))], ["height", round(Math.sqrt(area / ratio))]]) {
@@ -238,8 +248,43 @@ class MossCanvas {
     this.touched();
   }
 
-  // the last result
+  // the picture behind the boxes: the last result, or one that was loaded to draw on
 
+  /** The loaded picture. Saved with the workflow, but not part of the prompt. */
+  get guide() { return this.node.properties?.stagehand_guide; }
+  async loadGuide(file) {
+    if (!file) return;
+    try {
+      const { width, height } = await createImageBitmap(file);
+      const body = new FormData();
+      body.append("image", file);
+      body.append("subfolder", "stagehand");
+      const saved = await api.fetchApi("/upload/image", { method: "POST", body });
+      if (!saved.ok) throw new Error(saved.statusText);
+      const { name, subfolder, type } = await saved.json();
+      const last = (await this.renders()).find((r) => this.imageOf(r));
+      (this.node.properties ??= {}).stagehand_guide = { filename: name, subfolder, type, after: last?.prompt ?? null };
+      this.showBack = true;
+      this.showGuide();
+      // give the canvas the shape of the picture, at the same size
+      if (!this.isLinked("width") && !this.isLinked("height")) this.applySize(width / height);
+      this.touched();
+    } catch (e) {
+      app.extensionManager?.toast?.add({ severity: "error", summary: "Could not load the image", detail: e.message, life: 6000 });
+    }
+  }
+  showGuide() {
+    this.backdrop = this.url(this.guide);
+    this.outlines = {};
+    this.draw();
+  }
+  url({ filename, subfolder = "", type = "output" }) { return api.apiURL("/view?" + new URLSearchParams({ filename, subfolder, type })); }
+  /** The renders of this workflow, newest first. */
+  async renders() {
+    if (!this.workflow) return [];
+    try { return await (await api.fetchApi("/moss_canvas/results?" + new URLSearchParams({ workflow: this.workflow }))).json(); } catch { return []; }
+  }
+  imageOf(render) { return Object.entries(render.images).findLast(([id]) => this.gets(id))?.[1]; }
   get workflow() { return (this.node.graph?.rootGraph ?? this.node.graph)?.id; }
   /** Whether the image of this node was made with this canvas. */
   gets(id) {
@@ -248,14 +293,16 @@ class MossCanvas {
   }
   /** Show the image and the outlines of a render that just finished, or else of the last one of this workflow. */
   async recall(done) {
-    if (!this.workflow) return;
-    let renders;
-    try { renders = await (await api.fetchApi("/moss_canvas/results?" + new URLSearchParams({ workflow: this.workflow }))).json(); } catch { return; }
-    const imageOf = (r) => Object.entries(r.images).findLast(([id]) => this.gets(id))?.[1];
-    const at = renders.findIndex((r) => (done ? r.prompt === done.prompt : imageOf(r)));
+    if (this.guide && !done) this.showGuide();
+    const renders = await this.renders();
+    const at = renders.findIndex((r) => (done ? r.prompt === done.prompt : this.imageOf(r)));
     if (at < 0 || !canvases.has(this)) return;
-    const { filename, subfolder = "", type = "output" } = done?.image ?? imageOf(renders[at]);
-    this.backdrop = api.apiURL("/view?" + new URLSearchParams({ filename, subfolder, type }));
+    if (this.guide) {
+      if (!done && renders[at].prompt === this.guide.after) return; // nothing was made since it was loaded
+      delete this.node.properties.stagehand_guide;
+      this.touched();
+    }
+    this.backdrop = this.url(done?.image ?? this.imageOf(renders[at]));
     // a render that reused everything up to the image has no outlines of its own, they come from the one before
     const own = (r) => Object.entries(r.outlines).find(([id]) => inner(id) === String(this.node.id))?.[1];
     this.outlines = renders.slice(at).map(own).find(Boolean) ?? {};
@@ -473,12 +520,13 @@ class MossCanvas {
     this.showSize();
     this.shape.disabled = this.mega.disabled = linked;
     this.backBtn.disabled = !this.backdrop;
+    this.backBtn.textContent = this.guide ? "Your image" : "Last image";
     this.backBtn.classList.toggle("on", !!this.backdrop && this.showBack);
     this.undoBtn.disabled = !this.past.length;
     this.redoBtn.disabled = !this.future.length;
 
     const children = [];
-    if (this.backdrop && this.showBack) children.push(el("img", { className: "mc-back", src: this.backdrop, draggable: false }));
+    if (this.backdrop && this.showBack) children.push(el("img", { className: `mc-back${this.guide ? " guide" : ""}`, src: this.backdrop, draggable: false, onerror: (e) => e.target.remove() }));
     if (!this.data.boxes.length) children.push(el("div", { className: "mc-hint" }, "Drag here to draw a box for each person, object or text"));
     this.data.boxes.forEach((b, i) => {
       const sel = i === this.sel, loras = (b.loras ?? []).filter((l) => l.name && l.on !== false);
@@ -718,6 +766,7 @@ app.registerExtension({
       for (const ui of canvases) {
         // other workflows can have a node with the same number
         if (inner(detail.node) !== String(ui.node.id) || (detail.workflow && detail.workflow !== ui.workflow)) continue;
+        if (ui.guide) continue; // they belong to the picture that is being made, not to the loaded one
         ui.outlines = detail.outlines;
         ui.draw();
       }

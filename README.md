@@ -225,6 +225,8 @@ Connect the decoded picture to `images`, and `index` from the prompt node to `in
 
 The menus above the canvas set the picture's shape and size. **Last image** shows or hides the latest result behind the boxes.
 
+**Load image** puts a picture of your own behind the boxes, so you can draw them right on top of it. You can also drop a picture on the canvas. **Your image** shows or hides it. It's only there to draw on: the render doesn't use it, and the finished picture takes its place. The canvas takes over the shape of the picture and keeps its size in MP, unless the width or height is connected to another node.
+
 ### Kinds of boxes
 
 - **Person**: someone in the picture. Only Person boxes get a body mask.
