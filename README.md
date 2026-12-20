@@ -72,6 +72,8 @@ This lets Stagehand segment the people and create the body masks. Without it, th
    pip install ultralytics
    ```
 
+**Optional: SAM 3.1, for better masks when people touch or hug.** Download [`sam3.1_multiplex_fp16.safetensors`](https://huggingface.co/Comfy-Org/sam3.1/blob/main/checkpoints/sam3.1_multiplex_fp16.safetensors) (1.75 GB), put it in `ComfyUI/models/checkpoints` and set `segmenter` to `SAM 3.1`. It needs a recent ComfyUI, but not the `ultralytics` package.
+
 ### 3. Restart
 
 Restart ComfyUI and refresh the browser page. The nodes are in the node menu under **Stagehand**.
@@ -248,7 +250,7 @@ Every pair has its own setting. Until you choose, the box in front owns the over
 With `follow_bodies` on, Stagehand makes its own masks while the picture is being rendered:
 
 1. **Start with the boxes.** For the first steps, each box is the mask for its own LoRAs.
-2. **Segment the people.** After `scan_step` steps, a YOLO segmentation model detects every person in the unfinished picture and traces their body.
+2. **Segment the people.** After `scan_step` steps, a segmentation model (YOLO or SAM 3.1) detects every person in the unfinished picture and traces their body.
 3. **Match bodies to boxes.** Each body goes to the Person box it overlaps best. That is how Stagehand knows which LoRA belongs to whom.
 4. **Create the masks.** Every matched person gets a mask in the shape of their body, made slightly wider for hair and loose clothes, but never over another person.
 5. **Finish with the masks.** For the remaining steps, the body masks replace the boxes. Each person's LoRAs and description work inside their own mask.
@@ -260,7 +262,19 @@ All of this happens inside one render. The picture doesn't start over, and you d
 - Someone who isn't detected keeps their box as mask.
 - Objects and text always use their box.
 - The outlines of the masks are drawn over the last image in the color of each box.
-- The segmentation runs on the CPU and uses no video memory.
+- `segmenter` chooses the model that finds the people:
+
+| | YOLO | SAM 3.1 |
+| --- | --- | --- |
+| People standing apart | Good | Good |
+| People who touch or hug | Can mix up parts of them | Usually keeps them apart |
+| Runs on | CPU, no video memory | Graphics card, 1 to 1.5 GB of video memory |
+| Extra time per scan | About half a second | About 1 to 4 seconds |
+| Download | 55 MB | 1.75 GB |
+
+The times are from an RTX 4070 with 12 GB.
+
+SAM 3.1 makes cleaner masks, but that doesn't always change the picture. In our MOSS-Image tests, the results with both models looked nearly the same. With Krea 2, the picture is often still too rough at step 2 for good masks. With 8 steps, set `scan_step` to 3 or 4. Better masks don't stop Krea 2 from drawing an extra person.
 
 ## Settings
 
@@ -275,6 +289,7 @@ All of this happens inside one render. The picture doesn't start over, and you d
 | `softness` | Blends LoRAs over this many pixels at the box edges. 0 follows the boxes exactly |
 | `batch_size` | Pictures per prompt |
 | `follow_bodies` | Segment the people during the render and use body masks instead of the boxes |
+| `segmenter` | The model that segments the people: YOLO or SAM 3.1 |
 | `scan_step` | The step after which it first segments the people and creates the masks. Later gives more exact masks, but leaves fewer steps to use them |
 | `prompt_style` (Krea 2 only) | `words` for the normal Krea 2. `bbox tags` only for the community model Krea 2 BBOX or its LoRA |
 
@@ -351,7 +366,7 @@ Both models handle the picture and the prompt as one row of small pieces, called
 1. **The boxes become a prompt and masks.** Both come from the same pixel edges, so they always match.
 2. **LoRAs are added per token.** A LoRA is a small correction that is calculated for each token separately. Stagehand adds it only to the picture tokens in a box and the prompt tokens of that box's description. The model's own weights are not changed, and it still runs once per step, however many boxes there are.
 3. **Descriptions are kept apart.** Tokens normally read all other tokens, which is how one person's clothes end up on another. `separation` stops the tokens of one box from reading another box's description. Picture tokens still see each other, so light, shadows and touch stay natural.
-4. **People are segmented along the way.** With `follow_bodies`, the model's own guess of the finished picture becomes a small preview. A YOLO segmentation model traces the people in it, and the resulting body masks replace the box masks.
+4. **People are segmented along the way.** With `follow_bodies`, the model's own guess of the finished picture becomes a small preview. YOLO or SAM 3.1 traces the people in it, and the resulting body masks replace the box masks.
 
 ## Troubleshooting
 
@@ -363,7 +378,7 @@ Both models handle the picture and the prompt as one row of small pieces, called
 | Something lands outside its box (Krea 2) | Raise `placement` |
 | The picture looks stiff (Krea 2) | Lower `placement` |
 | The picture splits into two panels | Let the boxes overlap a little, give them different heights, or describe one shared background in the scene |
-| No body masks appear | Check that the person model is installed and that the box is a Person. ComfyUI's console says whether bodies were found |
+| No body masks appear | Check that the model for your `segmenter` is installed and that the box is a Person. ComfyUI's console says whether bodies were found |
 | A LoRA isn't in the list | Stagehand may not recognise it as made for this model. Tick **Also show LoRAs made for other models** in the picker |
 | A prompt with `---` isn't split | Only the multi-prompt nodes split text. See [Two ways to write your prompts](#two-ways-to-write-your-prompts) |
 

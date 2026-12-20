@@ -82,6 +82,7 @@ class MossCanvas:
                                               "tooltip": "Start with the boxes, then segment the people in the unfinished image and create a mask in the shape of each body. From then on every LoRA works inside its person's mask instead of the box."}),
                 "scan_step": ("INT", {"default": 2, "min": 1, "max": 50,
                                       "tooltip": "Segment the people and create the body masks after this many steps, and again at two and four times as many. Higher gives more exact masks but leaves fewer steps to use them."}),
+                "segmenter": ([bodies.YOLO, bodies.SAM], {"tooltip": "The model that segments the people. YOLO is fast and uses no video memory. SAM 3.1 makes better masks when people touch, but needs a 1.75 GB checkpoint in models/checkpoints and some video memory."}),
                 "canvas": ("MOSS_CANVAS", {}),
             },
             "optional": {
@@ -113,9 +114,9 @@ class MossCanvas:
             return "The canvas data is damaged: {}".format(e)
         return True
 
-    def run(self, model, clip, width, height, scene, negative, separation, softness, batch_size, follow_bodies, scan_step, canvas, unique_id=None, **captions):
+    def run(self, model, clip, width, height, scene, negative, separation, softness, batch_size, follow_bodies, scan_step, segmenter, canvas, unique_id=None, **captions):
         layout, width, height, patched, masks = _prepare(
-            families.Moss, "Moss Canvas", model, width, height, canvas, captions, separation, softness, follow_bodies, scan_step, unique_id)
+            families.Moss, "Moss Canvas", model, width, height, canvas, captions, separation, softness, follow_bodies, scan_step, segmenter, unique_id)
         prompt, spans, scene_span = L.build_prompt(layout, scene, width, height)
         positive = _encode(clip, prompt, spans, scene_span)
         latent = torch.zeros([batch_size, 128, height // 16, width // 16], device=comfy.model_management.intermediate_device())
@@ -123,7 +124,7 @@ class MossCanvas:
                 "result": (patched, positive, _encode(clip, negative), {"samples": latent}, masks, prompt)}
 
 
-def _prepare(family, title, model, width, height, canvas, captions, separation, softness, follow_bodies, scan_step, unique_id, placement=0.0, plan_steps=0):
+def _prepare(family, title, model, width, height, canvas, captions, separation, softness, follow_bodies, scan_step, segmenter, unique_id, placement=0.0, plan_steps=0):
     """Reads the canvas and puts its LoRAs on a copy of the model."""
     if not isinstance(model.model, getattr(comfy.model_base, family.model_class)):
         raise ValueError("{} needs a {} model, but got {}.".format(title, family.title, type(model.model).__name__))
@@ -135,7 +136,13 @@ def _prepare(family, title, model, width, height, canvas, captions, separation, 
     # without LoRAs or several people there is nothing an outline could change
     people = [box for box in layout.boxes if box.kind == "character"]
     follow = follow_bodies and len(people) > 0 and (len(people) > 1 or any(box.loras for box in layout.boxes) or layout.scene_scope == "outside")
-    if follow and bodies.find_detector() is None:
+    detect = bodies.yolo
+    if follow and segmenter == bodies.SAM:
+        path = bodies.find_sam()
+        if path is None:
+            raise ValueError("{}: no SAM 3.1 checkpoint was found. Put a file such as sam3.1_multiplex_fp16.safetensors in models/checkpoints, or set segmenter to YOLO.".format(title))
+        detect = bodies.Sam(path)
+    elif follow and bodies.find_detector() is None:
         logging.warning("[%s] follow_bodies needs a person model such as person_yolov8m-seg.pt in models/ultralytics/segm. Using the boxes.", title)
         follow = False
 
@@ -144,7 +151,7 @@ def _prepare(family, title, model, width, height, canvas, captions, separation, 
     patchers = lora_store.load(list(dict.fromkeys(lora.name for _, lora in wanted)), model, family)
     sources = [Source(box, patchers[lora.name], lora.strength) for box, lora in wanted]
     model = patch(model, Regions(layout, width, height, sources, separation, softness,
-                                 scan_step if follow else 0, _show_outlines(unique_id), family, placement, plan_steps))
+                                 scan_step if follow else 0, _show_outlines(unique_id), family, placement, plan_steps, detect))
     masks = [L.box_coverage(box, width, height, height, width) for box in layout.boxes]
     return layout, width, height, model, torch.stack(masks) if masks else torch.zeros(1, height, width)
 
@@ -163,7 +170,7 @@ class KreaCanvas:
                                                 "tooltip": "For this many steps at the start, the whole picture reads every caption, so Krea 2 knows how many people there are and what they do together. Separation and placement start after that. LoRAs stay in their boxes all the time. 0 turns it off."})
                 inputs["placement"] = ("FLOAT", {"default": 0.5, "min": 0.0, "max": 1.0, "step": 0.05,
                                                  "tooltip": "For this share of the steps, what a box describes can only appear inside that box. Higher follows the boxes more strictly, lower gives the model more freedom, 0 only tells it in words where things are."})
-            if name == "scan_step":
+            if name == "segmenter":
                 inputs["prompt_style"] = (["words", "bbox tags"], {"tooltip": "words: the prompt says in plain language where each box is. bbox tags: coordinates, only for the community model Krea 2 BBOX or its LoRA."})
         inputs["model"] = ("MODEL", {"tooltip": "A Krea 2 model, Turbo or Raw. LoRAs for the whole image can also go on it before this node."})
         inputs["clip"] = ("CLIP", {"tooltip": "The Qwen3-VL 4B text encoder, loaded as type krea2."})
@@ -179,9 +186,9 @@ class KreaCanvas:
     DESCRIPTION = "Draw boxes on a canvas. Each box puts its description in that place of the picture and masks its own LoRAs. People are segmented during the render, so the masks follow their bodies."
     VALIDATE_INPUTS = MossCanvas.VALIDATE_INPUTS
 
-    def run(self, model, clip, width, height, scene, negative, separation, plan_steps, placement, softness, batch_size, follow_bodies, scan_step, prompt_style, canvas, unique_id=None, **captions):
+    def run(self, model, clip, width, height, scene, negative, separation, plan_steps, placement, softness, batch_size, follow_bodies, scan_step, segmenter, prompt_style, canvas, unique_id=None, **captions):
         layout, width, height, patched, masks = _prepare(
-            families.Krea2, "Krea 2 Canvas", model, width, height, canvas, captions, separation, softness, follow_bodies, scan_step, unique_id, placement, plan_steps)
+            families.Krea2, "Krea 2 Canvas", model, width, height, canvas, captions, separation, softness, follow_bodies, scan_step, segmenter, unique_id, placement, plan_steps)
         if prompt_style == "bbox tags":
             prompt, spans, scene_span = L.build_tags(layout, scene, width, height)
         else:

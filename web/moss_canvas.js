@@ -639,16 +639,21 @@ app.registerExtension({
       ui.refresh();
       return result;
     };
-    if (ui.family === "krea2") {
-      const load = node.configure;
-      node.configure = function (info) {
-        // saved before plan_steps existed: make room for it, or every later value lands in the wrong field
-        if (Array.isArray(info?.widgets_values) && info.widgets_values.length === 12) {
-          info = { ...info, widgets_values: info.widgets_values.toSpliced(5, 0, 2) };
+    const load = node.configure;
+    node.configure = function (info) {
+      // saved before a setting existed: make room for it, or every later value lands in the wrong field
+      let values = info?.widgets_values;
+      if (Array.isArray(values)) {
+        if (ui.family === "krea2") {
+          if (values.length === 12) values = values.toSpliced(5, 0, 2); // plan_steps
+          if (values.length === 13) values = values.toSpliced(11, 0, "YOLO"); // segmenter
+        } else if (values.length === 10) {
+          values = values.toSpliced(9, 0, "YOLO");
         }
-        return load.call(this, info);
-      };
-    }
+        info = { ...info, widgets_values: values };
+      }
+      return load.call(this, info);
+    };
     const configure = node.onConfigure;
     node.onConfigure = function () {
       const result = configure?.apply(this, arguments);

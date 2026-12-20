@@ -55,10 +55,11 @@ class Patch:
 
 
 class Regions:
-    def __init__(self, layout, width, height, sources, separation, softness, scan_step=0, on_scan=None, family=Moss, placement=0.0, plan_steps=0):
+    def __init__(self, layout, width, height, sources, separation, softness, scan_step=0, on_scan=None, family=Moss, placement=0.0, plan_steps=0, detect=bodies.yolo):
         self.layout, self.width, self.height = layout, width, height
         self.sources, self.separation, self.softness = sources, separation, softness
         self.scan_step, self.on_scan = scan_step, on_scan  # 0: follow the boxes all the way
+        self.detect = detect  # finds the people in a preview
         self.family, self.placement = family, placement  # placement: share of the steps that hold captions in their boxes
         self.plan_steps = plan_steps  # so many steps read all captions; LoRAs stay in their boxes
         self.restart()
@@ -85,7 +86,7 @@ class Regions:
         if step > self.scan_step and step > total * 0.6:
             return
         self.scanned.add(step)
-        found = bodies.scan(args["denoised"], args["model"].latent_format, self.layout, self.family.grid(args["denoised"]))
+        found = bodies.scan(args["denoised"], args["model"].latent_format, self.layout, self.family.grid(args["denoised"]), self.detect)
         before = self.outlines or [{}] * len(found)
         # someone who was seen before and not this time keeps the earlier outline
         self.outlines = [{**old, **new} for old, (new, _) in zip(before, found)]

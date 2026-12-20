@@ -1,17 +1,30 @@
 """Finds the people in a half-finished image, so LoRAs can follow bodies instead of boxes.
 
 The model's own guess of the finished image is turned into a small preview the way ComfyUI draws its live
-previews. That needs no VAE and is sharp enough for a person detector after a step or two. It runs on the CPU,
-so it takes no video memory from the model.
+previews. That needs no VAE and is sharp enough to find people in after a step or two.
+
+Two models can do the segmenting. YOLO is small and runs on the CPU, so it takes no video memory from the model.
+SAM 3.1 keeps people who touch apart better, and runs on the graphics card through ComfyUI's own support for it.
 """
 import os
 
 import torch
 import torch.nn.functional as F
 
+import comfy.model_management
+import comfy.sd
 import folder_paths
 
+YOLO, SAM = "YOLO", "SAM 3.1"
+
 _detector = None
+
+
+class Person:
+    """Someone in the preview: rect (x0, y0, x1, y1) as fractions, mask [height, width] of 0 and 1."""
+
+    def __init__(self, rect, mask):
+        self.rect, self.mask = rect, mask
 
 
 def find_detector():
@@ -26,15 +39,83 @@ def find_detector():
     return None
 
 
-def _detect(image):
+def yolo(image):
+    """The people in an image [height, width, rgb] of bytes."""
     global _detector
     # ComfyUI samples in inference mode. Weights loaded there cannot be used outside of it, and ultralytics switches
     # modes depending on where it was first imported, so loading and running both happen in normal mode.
     with torch.inference_mode(False), torch.no_grad():
         if _detector is None:
-            from ultralytics import YOLO
-            _detector = YOLO(find_detector())
-        return _detector.predict(image, conf=0.25, classes=[0], retina_masks=True, verbose=False, device="cpu")[0]
+            from ultralytics import YOLO as Detector
+            _detector = Detector(find_detector())
+        found = _detector.predict(image.numpy()[:, :, ::-1].copy(), conf=0.25, classes=[0], retina_masks=True, verbose=False, device="cpu")[0]
+    if found.masks is None:
+        return []
+    return [Person(tuple(float(v) for v in rect), mask.float().cpu())
+            for rect, mask in zip(found.boxes.xyxyn, found.masks.data)]
+
+
+def find_sam():
+    """A SAM 3 checkpoint from models/checkpoints, 3.1 before 3; None when there is none."""
+    names = [n for n in folder_paths.get_filename_list("checkpoints") if os.path.basename(n.replace("\\", "/")).lower().startswith("sam3")]
+    return folder_paths.get_full_path("checkpoints", min(names, key=lambda n: ("3.1" not in n, n))) if names else None
+
+
+class Sam:
+    """SAM 3.1, asked for every person. Load it before the render: reading the file takes a while."""
+
+    _loaded = None  # (path, model, the encoded word "person")
+
+    def __init__(self, path):
+        if Sam._loaded is None or Sam._loaded[0] != path:
+            model, clip, *_ = comfy.sd.load_checkpoint_guess_config(path, output_vae=False, output_clip=True)
+            if model is None or clip is None:
+                raise ValueError("{} is not a complete SAM 3.1 checkpoint. It needs the text encoder inside.".format(os.path.basename(path)))
+            Sam._loaded = path, model, clip.encode_from_tokens_scheduled(clip.tokenize("person:16"))  # at most 16 people
+        _, self.model, self.words = Sam._loaded
+
+    def __call__(self, image):
+        from comfy_extras.nodes_sam3 import SAM3_Detect
+        management = comfy.model_management
+        rendering = [m.model for m in management.current_loaded_models if m.currently_used and m.model is not None]
+        masks, rects = SAM3_Detect.execute(self.model, image[None].float() / 255, self.words, refine_iterations=1, individual_masks=True).args
+        # making room for SAM can push the image model out, and the render goes on with it right after this
+        fixed = [m for m in rendering if m is not self.model and not m.is_dynamic()]
+        if fixed:
+            management.load_models_gpu(fixed)
+        height, width = image.shape[:2]
+        return [Person((r["x"] / width, r["y"] / height, (r["x"] + r["width"]) / width, (r["y"] + r["height"]) / height), mask.float().cpu())
+                for r, mask in zip(rects[0], masks)]
+
+
+def trace(mask, size=256):
+    """The outline of the largest piece of a mask, as points in fractions."""
+    from scipy import ndimage
+    scale = min(1, size / max(mask.shape))
+    rows, cols = (max(1, round(n * scale)) for n in mask.shape)
+    pieces, count = ndimage.label(F.adaptive_avg_pool2d(mask[None, None], (rows, cols))[0, 0].numpy() > 0.5)
+    if count == 0:
+        return []
+    inside = {(int(y), int(x)) for y, x in zip(*(pieces == ndimage.sum_labels(pieces > 0, pieces, range(1, count + 1)).argmax() + 1).nonzero())}
+    # every side of a cell with nothing beyond it, going clockwise; joined up they make closed loops
+    steps = {}
+    for y, x in inside:
+        for beyond, start, end in (((y - 1, x), (x, y), (x + 1, y)), ((y, x + 1), (x + 1, y), (x + 1, y + 1)),
+                                   ((y + 1, x), (x + 1, y + 1), (x, y + 1)), ((y, x - 1), (x, y + 1), (x, y))):
+            if beyond not in inside:
+                steps.setdefault(start, []).append(end)
+    loops = []
+    while steps:
+        at, loop = next(iter(steps)), []
+        while at in steps:
+            loop.append(at)
+            ends = steps[at]
+            following = ends.pop()
+            if not ends:
+                del steps[at]
+            at = following
+        loops.append(loop)
+    return [[round(x / cols, 4), round(y / rows, 4)] for x, y in max(loops, key=len)]
 
 
 def preview(latent, latent_format):
@@ -73,19 +154,17 @@ def grow(covers):
     return out
 
 
-def scan(latent, latent_format, layout, grid):
+def scan(latent, latent_format, layout, grid, detect):
     """For every image of the batch: ({box: coverage [rows, cols]}, {box: outline points as fractions})."""
     wanted = [i for i, box in enumerate(layout.boxes) if box.kind == "character"]
     results = []
     for image in preview(latent, latent_format):
-        found = _detect(image.numpy()[:, :, ::-1].copy())
+        found = detect(image)
         covers, lines = {}, {}
-        if found.masks is not None:
-            people = [tuple(float(v) for v in row) for row in found.boxes.xyxyn]
-            for person, place in match(people, [layout.boxes[i].rect for i in wanted]):
-                mask = found.masks.data[person].float().cpu()
-                covers[wanted[place]] = F.adaptive_avg_pool2d(mask[None, None], grid)[0, 0]
-                points = found.masks.xyn[person]
-                lines[wanted[place]] = points[::max(1, len(points) // 120)].round(4).tolist()
+        for person, place in match([p.rect for p in found], [layout.boxes[i].rect for i in wanted]):
+            person, box = found[person], wanted[place]
+            covers[box] = F.adaptive_avg_pool2d(person.mask[None, None], grid)[0, 0]
+            points = trace(person.mask)
+            lines[box] = points[::max(1, len(points) // 120)]
         results.append((grow(covers), lines))
     return results
