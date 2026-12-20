@@ -1,0 +1,113 @@
+.mc {
+  --mc-line: var(--border-color, #4e4e4e);
+  --mc-field: var(--comfy-input-bg, #222);
+  --mc-text: var(--input-text, #ddd);
+  --mc-dim: var(--descrip-text, #999);
+  display: flex; flex-direction: column; gap: 8px;
+  width: 100%; height: 100%; box-sizing: border-box; padding: 4px 2px;
+  font: 12px/1.35 Inter, system-ui, sans-serif; color: var(--mc-text);
+  position: relative; overflow: hidden;
+}
+.mc-keys { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; padding: 0; border: 0; resize: none; pointer-events: none; }
+.mc * { box-sizing: border-box; }
+.mc button, .mc select, .mc input, .mc textarea { font: inherit; color: inherit; }
+.mc button {
+  background: var(--mc-field); border: 1px solid var(--mc-line); border-radius: 6px;
+  padding: 4px 9px; cursor: pointer; white-space: nowrap;
+}
+.mc button:hover:not(:disabled) { border-color: var(--mc-text); }
+.mc button:disabled { opacity: .35; cursor: default; }
+.mc button.on { background: var(--mc-text); color: var(--mc-field); }
+.mc button:focus-visible, .mc select:focus-visible, .mc input:focus-visible, .mc textarea:focus-visible, .mc-keys:focus ~ .mc-room .mc-stage {
+  outline: 2px solid #5aa9ff; outline-offset: 1px;
+}
+
+.mc-bar { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; flex: none; }
+.mc-bar .gap { flex: 1; }
+.mc-bar select { background: var(--mc-field); border: 1px solid var(--mc-line); border-radius: 6px; padding: 4px 5px; }
+
+/* the stage keeps the picture's shape inside whatever room the node gives it */
+.mc-room { flex: 1 1 0; min-height: 160px; position: relative; }
+.mc-stage {
+  position: absolute; background: #17181b; border-radius: 4px; cursor: crosshair;
+  touch-action: none; user-select: none;
+  background-image: linear-gradient(#ffffff12 1px, transparent 1px), linear-gradient(90deg, #ffffff12 1px, transparent 1px);
+  background-size: 12.5% 12.5%;
+}
+.mc-back { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; opacity: .6; pointer-events: none; border-radius: 4px; }
+.mc-hint {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  text-align: center; color: #b9bcc4; pointer-events: none; padding: 20px; font-size: 14px;
+}
+.mc-box {
+  position: absolute; border: 2px solid var(--c); border-radius: 3px; cursor: move;
+  background: color-mix(in srgb, var(--c) 16%, transparent); overflow: hidden;
+}
+.mc-box.lora { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 34%, transparent) 0 7px, color-mix(in srgb, var(--c) 18%, transparent) 7px 14px); }
+.mc-box.sel { border-width: 3px; overflow: visible; box-shadow: 0 0 0 1px #000a, 0 0 0 2px #fff; }
+.mc-box.off { opacity: .35; border-style: dashed; }
+.mc-tag {
+  display: flex; gap: 5px; align-items: center; width: max-content; max-width: 100%;
+  background: var(--c); color: #101114; font-weight: 600; padding: 1px 6px; border-radius: 0 0 4px 0; pointer-events: none;
+}
+.mc-tag span, .mc-note { overflow: hidden; text-overflow: ellipsis; }
+.mc-tag span { white-space: nowrap; }
+.mc-note {
+  padding: 3px 6px; color: #fff; text-shadow: 0 1px 2px #000, 0 0 3px #000; pointer-events: none;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4;
+}
+.mc-note.chip { font-weight: 600; -webkit-line-clamp: 2; word-break: break-word; }
+.mc-grip { position: absolute; width: 14px; height: 14px; background: #fff; border: 2px solid var(--c); border-radius: 3px; transform: translate(-50%, -50%); }
+/* ground shared by two boxes, in the colour of the one that owns it */
+.mc-overlap {
+  position: absolute; pointer-events: none; display: flex; align-items: center; justify-content: center;
+  border: 2px dashed var(--c); background: color-mix(in srgb, var(--c) 48%, #17181b99); overflow: hidden;
+}
+.mc .mc-own { pointer-events: auto; background: var(--c); color: #101114; border: 1px solid #0008; font-weight: 600; padding: 2px 7px; white-space: normal; }
+.mc-cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-size { position: absolute; right: 4px; bottom: 3px; color: #fff; text-shadow: 0 0 3px #000; pointer-events: none; font-variant-numeric: tabular-nums; }
+
+.mc-tabs { display: flex; flex-wrap: wrap; gap: 5px; flex: none; }
+.mc-tabs button { display: flex; gap: 6px; align-items: center; max-width: 180px; }
+.mc-tabs button span { overflow: hidden; text-overflow: ellipsis; }
+.mc-tabs i { width: 10px; height: 10px; border-radius: 3px; background: var(--c); flex: none; }
+.mc-tabs button.cur { border-color: var(--c, #fff); box-shadow: inset 0 0 0 1px var(--c, #fff); }
+
+.mc-panel { flex: none; height: 210px; overflow-y: auto; border: 1px solid var(--mc-line); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 7px; }
+.mc-row { display: flex; gap: 6px; align-items: center; }
+.mc-row > .fill { flex: 1; min-width: 0; }
+.mc-panel textarea, .mc-panel input[type=text], .mc-panel input[type=number] {
+  background: var(--mc-field); border: 1px solid var(--mc-line); border-radius: 6px; padding: 5px 7px; width: 100%;
+}
+.mc-panel textarea { resize: none; min-height: 58px; flex: none; }
+.mc-panel input[type=number] { width: 62px; flex: none; }
+.mc-panel input[type=range] { flex: 1; min-width: 60px; accent-color: var(--c, #5aa9ff); }
+.mc-lora { border: 1px solid var(--mc-line); border-left: 4px solid var(--c, #888); border-radius: 6px; padding: 5px 7px; display: flex; flex-direction: column; gap: 4px; flex: none; }
+.mc-lora.off { opacity: .5; }
+.mc-lora .name { text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.mc-dim { color: var(--mc-dim); }
+
+/* LoRA picker, on top of the page */
+.mc-pick {
+  position: fixed; z-index: 10000; width: 420px; max-width: 94vw; max-height: 440px; display: flex; flex-direction: column;
+  background: var(--comfy-menu-bg, #2a2a2a); color: var(--input-text, #ddd); border: 1px solid var(--border-color, #555);
+  border-radius: 10px; box-shadow: 0 12px 40px #000a; padding: 8px; gap: 6px; font: 13px/1.35 Inter, system-ui, sans-serif;
+}
+.mc-pick input[type=search] { width: 100%; box-sizing: border-box; padding: 7px 9px; border-radius: 6px; border: 1px solid var(--border-color, #555); background: var(--comfy-input-bg, #222); color: inherit; font: inherit; }
+.mc-pick .list { overflow-y: auto; flex: 1; min-height: 60px; }
+.mc-pick .folder { color: var(--descrip-text, #999); font-size: 11px; padding: 7px 8px 2px; }
+.mc-pick .item { padding: 5px 8px; border-radius: 5px; cursor: pointer; overflow-wrap: anywhere; }
+.mc-pick .item.hot { background: #5aa9ff33; }
+.mc-pick label { display: flex; gap: 6px; align-items: center; color: var(--descrip-text, #999); font-size: 12px; }
+
+/* labels and handles stay readable above a shared area */
+.mc-stage { isolation: isolate; }
+.mc-overlap { z-index: 1; }
+.mc-tag, .mc-note { position: relative; z-index: 2; }
+.mc-size { z-index: 2; }
+.mc-grip { z-index: 3; }
+
+/* the bodies that were found in the last image */
+.mc-bodies { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; overflow: visible; }
+.mc-bodies polygon { fill: color-mix(in srgb, var(--c) 30%, transparent); stroke: var(--c); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.mc-stage.bodies .mc-box, .mc-stage.bodies .mc-overlap { background: none; }
