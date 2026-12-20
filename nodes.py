@@ -79,9 +79,9 @@ class MossCanvas:
                                      "tooltip": "Blends LoRAs over this many pixels at the box edges. 0 follows the boxes exactly."}),
                 "batch_size": ("INT", {"default": 1, "min": 1, "max": 64}),
                 "follow_bodies": ("BOOLEAN", {"default": True, "label_on": "bodies", "label_off": "boxes",
-                                              "tooltip": "Start with the boxes, then find the people in the unfinished image and let each LoRA follow the outline of its person, head to toe."}),
+                                              "tooltip": "Start with the boxes, then segment the people in the unfinished image and create a mask in the shape of each body. From then on every LoRA works inside its person's mask instead of the box."}),
                 "scan_step": ("INT", {"default": 2, "min": 1, "max": 50,
-                                      "tooltip": "Look for the people after this many steps, and again at two and four times as many. Higher is more exact but leaves fewer steps with the outlines."}),
+                                      "tooltip": "Segment the people and create the body masks after this many steps, and again at two and four times as many. Higher gives more exact masks but leaves fewer steps to use them."}),
                 "canvas": ("MOSS_CANVAS", {}),
             },
             "optional": {
@@ -98,12 +98,12 @@ class MossCanvas:
         "The scene and boxes, encoded.",
         "The negative prompt, encoded.",
         "An empty latent of the canvas size.",
-        "One mask per box, back to front, at the same pixels as the boxes in the prompt.",
+        "One rectangular mask per box, back to front, at the same pixels as the boxes in the prompt. Not the body masks.",
         "The layout prompt the model reads.",
     )
     FUNCTION = "run"
     CATEGORY = "Stagehand"
-    DESCRIPTION = "Draw boxes on a canvas. Each box tells MOSS-Image what goes there and keeps its own LoRAs inside it."
+    DESCRIPTION = "Draw boxes on a canvas. Each box tells MOSS-Image what goes there and masks its own LoRAs. People are segmented during the render, so the masks follow their bodies."
 
     @classmethod
     def VALIDATE_INPUTS(cls, canvas):
@@ -173,10 +173,10 @@ class KreaCanvas:
     RETURN_TYPES = MossCanvas.RETURN_TYPES
     RETURN_NAMES = MossCanvas.RETURN_NAMES
     OUTPUT_TOOLTIPS = ("The model with every LoRA and caption limited to its box.", *MossCanvas.OUTPUT_TOOLTIPS[1:4],
-                       "One mask per box, back to front, at the same pixels as the boxes.", "The prompt the model reads.")
+                       "One rectangular mask per box, back to front, at the same pixels as the boxes. Not the body masks.", "The prompt the model reads.")
     FUNCTION = "run"
     CATEGORY = MossCanvas.CATEGORY
-    DESCRIPTION = "Draw boxes on a canvas. Each box puts its description in that place of the picture and keeps its own LoRAs inside it."
+    DESCRIPTION = "Draw boxes on a canvas. Each box puts its description in that place of the picture and masks its own LoRAs. People are segmented during the render, so the masks follow their bodies."
     VALIDATE_INPUTS = MossCanvas.VALIDATE_INPUTS
 
     def run(self, model, clip, width, height, scene, negative, separation, plan_steps, placement, softness, batch_size, follow_bodies, scan_step, prompt_style, canvas, unique_id=None, **captions):

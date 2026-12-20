@@ -7,7 +7,7 @@ Stagehand is a set of ComfyUI nodes built for **MOSS-Image**, with an adapted ve
 - it tells the model **what goes there**
 - it keeps the box's **LoRAs inside it**
 
-It can also find the people while the picture is still being made, and let each LoRA follow the outline of its person instead of the box.
+**It also segments the people automatically.** A few steps into the render, Stagehand detects each person in the unfinished picture and creates a mask in the exact shape of their body. From then on, each LoRA works inside its person's mask instead of the box. You don't have to draw or connect any masks yourself.
 
 > Stagehand was built for MOSS-Image, which can read boxes. The Krea 2 version was added later, on request. Krea 2 can't read boxes, so results may be worse, especially with several people who touch each other. See [why Krea 2 may give worse results](#why-krea-2-may-give-worse-results).
 
@@ -19,6 +19,7 @@ It can also find the people while the picture is still being made, and let each 
 - [Two ways to write your prompts](#two-ways-to-write-your-prompts)
 - [The multi-prompt nodes](#the-multi-prompt-nodes)
 - [Using the canvas](#using-the-canvas)
+- [Automatic segmentation and masks](#automatic-segmentation-and-masks)
 - [Settings](#settings)
 - [MOSS-Image and Krea 2](#moss-image-and-krea-2)
 - [How it works](#how-it-works)
@@ -50,7 +51,7 @@ You also need a model, with its text encoder and VAE:
 | Text encoder | Qwen3.5 9B | Qwen3-VL 4B |
 | `type` in CLIPLoader | `moss_image` | `krea2` |
 
-**Optional, for following bodies:** install the `ultralytics` Python package and put a person model such as `person_yolov8m-seg.pt` in `models/ultralytics/segm`. Without the model, Stagehand uses the boxes as drawn.
+**Optional, for automatic segmentation:** install the `ultralytics` Python package and put a person model such as `person_yolov8m-seg.pt` in `models/ultralytics/segm`. This is the YOLO model that detects and segments the people. Without it, Stagehand uses the boxes themselves as masks.
 
 ## Quick start
 
@@ -187,7 +188,7 @@ The menus above the canvas set the picture's shape and size. **Last image** show
 
 ### Kinds of boxes
 
-- **Person**: someone in the picture. Only Person boxes can follow a body.
+- **Person**: someone in the picture. Only Person boxes get a body mask.
 - **Object**: a thing, an animal or an area.
 - **Text**: lettering. Type the exact words in the extra field, and describe the font and surface in the caption.
 
@@ -205,14 +206,24 @@ Where two boxes overlap, one of them owns the shared area. The other one's LoRAs
 
 Every pair has its own setting. Until you choose, the box in front owns the overlap. Usually the person standing in front should own it.
 
-### Following bodies
+### Automatic segmentation and masks
 
-With `follow_bodies` on, the picture starts with the boxes. After a few steps, Stagehand looks at the unfinished picture, finds the people and matches them to the Person boxes. From then on, each LoRA follows its person's outline, hair included.
+With `follow_bodies` on, Stagehand makes its own masks while the picture is being rendered:
 
-- `scan_step` sets when it first looks. It looks again at two and four times that step, but not later than 60% of the way through.
-- Someone who isn't found keeps their box.
-- The outlines are drawn over the last image in the color of each box.
-- The scan runs on the CPU and uses no video memory.
+1. **Start with the boxes.** For the first steps, each box is the mask for its own LoRAs.
+2. **Segment the people.** After `scan_step` steps, a YOLO segmentation model detects every person in the unfinished picture and traces their body.
+3. **Match bodies to boxes.** Each body goes to the Person box it overlaps best. That is how Stagehand knows which LoRA belongs to whom.
+4. **Create the masks.** Every matched person gets a mask in the shape of their body, made slightly wider for hair and loose clothes, but never over another person.
+5. **Finish with the masks.** For the remaining steps, the body masks replace the boxes. Each person's LoRAs and description work inside their own mask.
+
+All of this happens inside one render. The picture doesn't start over, and you don't need extra nodes.
+
+
+- `scan_step` sets when it first segments. It segments again, and updates the masks, at two and four times that step, but not later than 60% of the way through.
+- Someone who isn't detected keeps their box as mask.
+- Objects and text always use their box.
+- The outlines of the masks are drawn over the last image in the color of each box.
+- The segmentation runs on the CPU and uses no video memory.
 
 ## Settings
 
@@ -226,8 +237,8 @@ With `follow_bodies` on, the picture starts with the boxes. After a few steps, S
 | `placement` (Krea 2 only) | For this share of the steps, what a box describes can only appear inside it. Default 0.5 |
 | `softness` | Blends LoRAs over this many pixels at the box edges. 0 follows the boxes exactly |
 | `batch_size` | Pictures per prompt |
-| `follow_bodies` | Follow people's outlines instead of the boxes |
-| `scan_step` | The step after which it first looks for people |
+| `follow_bodies` | Segment the people during the render and use body masks instead of the boxes |
+| `scan_step` | The step after which it first segments the people and creates the masks. Later gives more exact masks, but leaves fewer steps to use them |
 | `prompt_style` (Krea 2 only) | `words` for the normal Krea 2. `bbox tags` only for the community model Krea 2 BBOX or its LoRA |
 
 | Output | What it holds |
@@ -235,7 +246,7 @@ With `follow_bodies` on, the picture starts with the boxes. After a few steps, S
 | `model` | The model with every LoRA limited to its box |
 | `positive`, `negative` | The encoded prompts |
 | `latent` | An empty latent of the right size |
-| `masks` | One mask per box, for use in other nodes |
+| `masks` | One rectangular mask per box, for use in other nodes. The body masks are only used inside the render |
 | `prompt` | The full text the model reads, useful for checking |
 
 ## MOSS-Image and Krea 2
@@ -254,7 +265,7 @@ The canvas looks and works the same for both. What differs is how the model find
 
 ![Moss Canvas with three women, one hugging another from behind, each with her own LoRA, and the finished picture](images/moss_canvas_example.webp)
 
-Three character LoRAs in one picture, with one woman hugging another from behind. Each box has its own LoRA, and the colored outlines show the bodies that were found while the picture was being made. The middle box owns both overlaps, because she stands in front.
+Three character LoRAs in one picture, with one woman hugging another from behind. Each box has its own LoRA, and the colored shapes are the body masks that Stagehand created while the picture was being made. The middle box owns both overlaps, because she stands in front.
 
 The workflow is in [`example_workflows/Moss Canvas Example.json`](example_workflows/Moss%20Canvas%20Example.json). Drag it into ComfyUI and pick your own model files and LoRAs, also in the boxes. Then change the trigger words in the prompts to match your LoRAs.
 
@@ -281,7 +292,7 @@ These are limits of the model. A setting can reduce them, but not remove them. T
 
 ![Krea 2 Canvas with three women, each with her own LoRA, and the finished picture](images/krea2_canvas_example.webp)
 
-Three character LoRAs in one picture. Each box has its own LoRA, and the colored outlines show the bodies that were found while the picture was being made. The prompts come from Canvas Prompt Sets.
+Three character LoRAs in one picture. Each box has its own LoRA, and the colored shapes are the body masks that Stagehand created while the picture was being made. The prompts come from Canvas Prompt Sets.
 
 The workflow is in [`example_workflows/Krea2 Canvas Example.json`](example_workflows/Krea2%20Canvas%20Example.json). Drag it into ComfyUI and pick your own model files and LoRAs, also in the boxes. Then change the trigger words in the prompts to match your LoRAs.
 
@@ -303,7 +314,7 @@ Both models handle the picture and the prompt as one row of small pieces, called
 1. **The boxes become a prompt and masks.** Both come from the same pixel edges, so they always match.
 2. **LoRAs are added per token.** A LoRA is a small correction that is calculated for each token separately. Stagehand adds it only to the picture tokens in a box and the prompt tokens of that box's description. The model's own weights are not changed, and it still runs once per step, however many boxes there are.
 3. **Descriptions are kept apart.** Tokens normally read all other tokens, which is how one person's clothes end up on another. `separation` stops the tokens of one box from reading another box's description. Picture tokens still see each other, so light, shadows and touch stay natural.
-4. **The masks are refined along the way.** With `follow_bodies`, the model's own guess of the finished picture becomes a small preview. A person detector outlines the people in it, and those outlines replace the boxes.
+4. **People are segmented along the way.** With `follow_bodies`, the model's own guess of the finished picture becomes a small preview. A YOLO segmentation model traces the people in it, and the resulting body masks replace the box masks.
 
 ## Troubleshooting
 
@@ -315,7 +326,7 @@ Both models handle the picture and the prompt as one row of small pieces, called
 | Something lands outside its box (Krea 2) | Raise `placement` |
 | The picture looks stiff (Krea 2) | Lower `placement` |
 | The picture splits into two panels | Let the boxes overlap a little, give them different heights, or describe one shared background in the scene |
-| Outlines don't appear | Check that the person model is installed and that the box is a Person. ComfyUI's console says whether bodies were found |
+| No body masks appear | Check that the person model is installed and that the box is a Person. ComfyUI's console says whether bodies were found |
 | A LoRA isn't in the list | Stagehand may not recognise it as made for this model. Tick **Also show LoRAs made for other models** in the picker |
 | A prompt with `---` isn't split | Only the multi-prompt nodes split text. See [Two ways to write your prompts](#two-ways-to-write-your-prompts) |
 
