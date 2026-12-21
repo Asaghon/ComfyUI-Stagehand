@@ -13,23 +13,56 @@ from . import lora_store
 from .regions import KEY, Regions, Source, patch
 
 
+def _added_tokens(inner):
+    """The text of every token that was added to the vocabulary, such as <|im_start|>.
+
+    Older ComfyUI versions use the tokenizer of transformers, newer ones their own; they offer this in different ways.
+    """
+    added = set(getattr(inner, "all_special_tokens", None) or ())
+    if hasattr(inner, "get_added_vocab"):
+        added |= set(inner.get_added_vocab())
+    try:
+        table = inner.added_tokens_decoder
+    except Exception:
+        table = None
+    entries = table.values() if isinstance(table, dict) else (table or ())
+    added |= {getattr(e, "content", e) for e in entries if isinstance(getattr(e, "content", e), str)}
+    return added
+
+
+_BYTE_ALPHABET = None
+
+
+def _byte_alphabet():
+    """The 256 characters a byte-level vocabulary writes the bytes of normal text with."""
+    global _BYTE_ALPHABET
+    if _BYTE_ALPHABET is None:
+        bs = list(range(33, 127)) + list(range(161, 173)) + list(range(174, 256))
+        _BYTE_ALPHABET = {chr(b) for b in bs} | {chr(256 + n) for n in range(256 - len(bs))}
+    return _BYTE_ALPHABET
+
+
 def _byte_lengths(clip, tokens):
     """How many bytes of text every token stands for."""
     wrapper = clip.tokenizer
-    inner = getattr(getattr(wrapper, getattr(wrapper, "clip", ""), None), "tokenizer", None)
+    outer = getattr(wrapper, getattr(wrapper, "clip", ""), None)
+    inner = getattr(outer, "tokenizer", None)
+    pieces = getattr(outer, "inv_vocab", None)  # id -> token, in every ComfyUI version
     first = next(iter(tokens.values()))[0][0][0]
-    if inner is None or inner.convert_ids_to_tokens(first) != "<|im_start|>":
+    if inner is None or pieces is None or pieces.get(first) != "<|im_start|>":
         raise ValueError("This text encoder does not fit the model. Moss Canvas needs Qwen3.5 9B, loaded as type moss_image; "
                          "Krea 2 Canvas needs Qwen3-VL 4B, loaded as type krea2.")
-    special = set(inner.all_special_tokens) | set(inner.get_added_vocab())
+    added = _added_tokens(inner)
+    alphabet = _byte_alphabet()
     lengths = []
     for entry in next(iter(tokens.values()))[0]:
         if not isinstance(entry[0], int):
             lengths.append(0)  # an embedding, not text
             continue
-        piece = inner.convert_ids_to_tokens(entry[0])
-        # byte-level vocabulary: each character of a normal token is one byte
-        lengths.append(len(piece.encode("utf-8")) if piece in special else len(piece))
+        piece = pieces.get(entry[0], "")
+        # byte-level vocabulary: each character of a normal token is one byte; added tokens are plain text
+        written = piece not in added and all(c in alphabet for c in piece)
+        lengths.append(len(piece) if written else len(piece.encode("utf-8")))
     return lengths
 
 
